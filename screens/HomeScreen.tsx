@@ -96,10 +96,10 @@ const HomeScreen: React.FC = () => {
             {/* Footer with Author Names and Year */}
             <div className="flex flex-col items-center gap-1 pb-2 text-center border-t border-slate-50/10 w-full pt-4">
                 <p className="text-[8px] sm:text-[9px] font-black uppercase tracking-[0.3em] text-slate-300">
-                  by Damjan Agovski & Daijan Selmani
+                  BY DDH LAB
                 </p>
                 <p className="text-[9px] sm:text-[10px] font-black text-slate-200 uppercase tracking-[0.15em]">
-                  ASEF 2026
+                  Adrijan Zivkov
                 </p>
 
                 {/* Install Button Section - Now positioned below authors but above DELETE PROFILE */}
