@@ -25,6 +25,6 @@ Amigo is a specialized AI companion designed for children and adolescents (ages 
 ---
 
 ## 👨‍💻 Authors
-**Damjan Agovski & Daijan Selmani**
+**BY DDH LAB**
 
-Project developed for **ASEF 2026**.
+Project developed for **Adrijan Zivkov**.
