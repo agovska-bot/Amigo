@@ -143,10 +143,10 @@ const WelcomeScreen: React.FC = () => {
         {/* Author Footer */}
         <div className="mt-8 text-center border-t border-slate-50 pt-6">
             <p className="text-[9px] font-black uppercase tracking-[0.4em] text-slate-300">
-              by Damjan Agovski & Daijan Selmani
+              BY DDH LAB
             </p>
             <p className="text-[10px] font-black text-slate-200 uppercase tracking-[0.2em] mt-1">
-              ASEF 2026
+              Adrijan Zivkov
             </p>
         </div>
       </div>
