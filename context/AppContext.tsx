@@ -2,7 +2,6 @@
 import React, { createContext, useContext, useState, ReactNode, useCallback, useMemo, Dispatch, SetStateAction, useEffect } from 'react';
 import useLocalStorage from '../hooks/useLocalStorage';
 import { Screen, AgeGroup, Language, ActiveTasks } from '../types';
-import { GoogleGenAI, Type } from "@google/genai";
 
 interface PracticeScenario {
   title: string;
@@ -195,26 +194,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!userName || !age || !language) return;
     setIsPracticeSyncing(true);
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-      const prompt = `Generate 1 short social tip for ${userName} (${age}yo). Lang: ${language === 'mk' ? 'Macedonian' : 'English'}. JSON only.`;
-
-      const res = await ai.models.generateContent({
-        model: 'gemini-3-flash-preview',
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: { 
-              tip: { type: Type.STRING }
-            },
-            required: ["tip"]
-          }
-        }
+      const response = await fetch('/api/gemini/tip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userName, age, language }),
       });
-      
-      const text = res.text?.trim() || '{}';
-      const data = JSON.parse(text);
+
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => ({}));
+        throw new Error(errBody.error || `Request failed with status ${response.status}`);
+      }
+
+      const data = await response.json();
       if (data.tip) setDailyPracticeTip(data.tip);
     } catch (error) {
       console.error("Failed to refresh tip:", error);

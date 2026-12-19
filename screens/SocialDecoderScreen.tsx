@@ -1,6 +1,5 @@
 
 import React, { useState } from 'react';
-import { GoogleGenAI, Type } from "@google/genai";
 import { useAppContext } from '../context/AppContext';
 import ScreenWrapper from '../components/ScreenWrapper';
 
@@ -22,35 +21,17 @@ const SocialDecoderScreen: React.FC = () => {
     if (!description.trim()) return;
     setIsLoading(true);
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-      const res = await ai.models.generateContent({
-        model: 'gemini-3-flash-preview',
-        contents: `Analyze for ${userName}: "${description}"`,
-        config: {
-            systemInstruction: `You are Amigo. Help decode a social situation for a child. Lang: ${language}.`,
-            responseMimeType: "application/json",
-            responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                    insights: { 
-                      type: Type.ARRAY, 
-                      items: { 
-                        type: Type.OBJECT,
-                        properties: {
-                          label: { type: Type.STRING },
-                          text: { type: Type.STRING },
-                          icon: { type: Type.STRING }
-                        },
-                        required: ["label", "text", "icon"]
-                      } 
-                    },
-                    victory: { type: Type.STRING }
-                },
-                required: ["insights", "victory"]
-            }
-        }
+      const response = await fetch('/api/gemini/decode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description, userName, language }),
       });
-      setResult(JSON.parse(res.text || '{}'));
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => ({}));
+        throw new Error(errBody.error || `Request failed with status ${response.status}`);
+      }
+      const data = await response.json();
+      setResult(data);
     } catch (e) { showToast(t('decoder.retry')); }
     finally { setIsLoading(false); }
   };

@@ -1,6 +1,5 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { GoogleGenAI, Type } from "@google/genai";
 import { useAppContext } from '../context/AppContext';
 import ScreenWrapper from '../components/ScreenWrapper';
 
@@ -15,36 +14,18 @@ const CalmZoneScreen: React.FC = () => {
     if (isLoading) return;
     setIsLoading(true);
     try {
-        const apiKey = process.env.API_KEY;
-        if (!apiKey) {
-            console.error("Amigo: API Key is missing in environment.");
-            throw new Error("Missing API Key");
+        const response = await fetch('/api/gemini/calm/task', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ageGroup, language }),
+        });
+
+        if (!response.ok) {
+            const errBody = await response.json().catch(() => ({}));
+            throw new Error(errBody.error || `Request failed with status ${response.status}`);
         }
 
-        const ai = new GoogleGenAI({ apiKey });
-        const prompt = `You are Amigo, a calming social translator. 
-        Generate one short, unique, and minimalist calming thought for a ${ageGroup} year old.
-        Focus on being grounded, safe, and positive.
-        Language: ${language === 'mk' ? 'Macedonian' : 'English'}.
-        Respond strictly in JSON format.`;
-        
-        const response = await ai.models.generateContent({
-            model: 'gemini-3-flash-preview',
-            contents: [{ parts: [{ text: prompt }] }],
-            config: { 
-              temperature: 0.8,
-              responseMimeType: "application/json",
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  thought: { type: Type.STRING, description: "The calming thought text" }
-                },
-                required: ["thought"]
-              }
-            }
-        });
-        
-        const data = JSON.parse(response.text || '{}');
+        const data = await response.json();
         if (data.thought) {
             setTask(data.thought);
         } else {
@@ -75,35 +56,18 @@ const CalmZoneScreen: React.FC = () => {
   const getNewDeepCalib = useCallback(async () => {
     setDeepCalibThought('');
     try {
-        const apiKey = process.env.API_KEY;
-        if (!apiKey) throw new Error("Missing API Key");
-
-        const ai = new GoogleGenAI({ apiKey });
-        const themes = ["forest", "ocean", "space", "mountain", "abstract colors", "floating", "desert night"];
-        const randomTheme = themes[Math.floor(Math.random() * themes.length)];
-        
-        const prompt = `Generate a very short (max 2 sentences) mental imagery exercise for relaxation. 
-        Theme: "${randomTheme}". Target age: ${ageGroup}.
-        Language: ${language === 'mk' ? 'Macedonian' : 'English'}.
-        Respond strictly in JSON format.`;
-        
-        const response = await ai.models.generateContent({
-            model: 'gemini-3-flash-preview',
-            contents: [{ parts: [{ text: prompt }] }],
-            config: { 
-              temperature: 1.0,
-              responseMimeType: "application/json",
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  exercise: { type: Type.STRING, description: "The mental imagery text" }
-                },
-                required: ["exercise"]
-              }
-            }
+        const response = await fetch('/api/gemini/calm/deep', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ageGroup, language }),
         });
 
-        const data = JSON.parse(response.text || '{}');
+        if (!response.ok) {
+            const errBody = await response.json().catch(() => ({}));
+            throw new Error(errBody.error || `Request failed with status ${response.status}`);
+        }
+
+        const data = await response.json();
         setDeepCalibThought(data.exercise || (language === 'mk' 
           ? "Замисли како секоја мисла е само лист што плови по тивка река..." 
           : "Imagine every thought is just a leaf floating down a quiet river..."));

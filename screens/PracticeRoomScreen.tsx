@@ -1,15 +1,54 @@
 
 import React, { useState, useRef, useEffect } from 'react';
-import { GoogleGenAI, Chat, GenerateContentResponse } from "@google/genai";
 import { useAppContext } from '../context/AppContext';
 import ScreenWrapper from '../components/ScreenWrapper';
 
 type PracticeCategory = 'school' | 'friends' | 'digital' | 'custom';
 
+const readSseStream = async (
+  response: Response,
+  handlers: {
+    onSession?: (sessionId: string) => void;
+    onDelta: (text: string) => void;
+  }
+) => {
+  if (!response.body) {
+    throw new Error('Streaming response body is empty.');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) continue;
+      const event = JSON.parse(jsonStr);
+      if (event.type === 'session' && typeof event.sessionId === 'string') {
+        handlers.onSession?.(event.sessionId);
+      } else if (event.type === 'delta' && typeof event.text === 'string') {
+        handlers.onDelta(event.text);
+      } else if (event.type === 'error') {
+        throw new Error(typeof event.message === 'string' ? event.message : 'Streaming error.');
+      }
+    }
+  }
+};
+
 const PracticeRoomScreen: React.FC = () => {
   const { language, dailyPracticeTip, userName, age, ageGroup, t } = useAppContext();
   
-  const [activeSession, setActiveSession] = useState<{chat: Chat, title: string} | null>(null);
+  const [activeSession, setActiveSession] = useState<{ sessionId: string; title: string } | null>(null);
   const [messages, setMessages] = useState<{role: 'ai' | 'user', text: string}[]>([]);
   const [userInput, setUserInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -30,45 +69,39 @@ const PracticeRoomScreen: React.FC = () => {
     const categoryName = t(`practice.categories.${category}`);
     
     try {
-        const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-        
-        // Persona logic based on age
-        const personaDescription = isPro 
-            ? `You are Amigo, a cool and relatable peer mentor for ${userName}. Speak like a 16-year-old friend - empathetic, slightly informal but mature.`
-            : `You are Amigo, a friendly and warm older sibling figure for ${userName}. Use simple, clear, and very encouraging language.`;
-
-        const scenarioInstruction = userDescription 
-            ? `The user wants to practice: "${userDescription}".`
-            : `Generate a random, realistic social scenario for a ${age}yo in the context of "${categoryName}".`;
-
-        const systemInstruction = `${personaDescription}
-        Current context: ${categoryName}.
-        ${scenarioInstruction}
-        YOUR MISSION: Roleplay as the other person in the situation.
-        START BY: Setting the scene in 1 sentence and then saying the first thing to ${userName}.
-        Keep responses to 1-2 short sentences. Use emojis naturally.
-        Language: ${language === 'mk' ? 'Macedonian' : 'English'}.`;
-
-        const chat = ai.chats.create({
-            model: 'gemini-3-flash-preview',
-            config: { systemInstruction, temperature: 0.9, thinkingConfig: { thinkingBudget: 0 } }
+        const response = await fetch('/api/gemini/practice/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                category,
+                userDescription,
+                userName,
+                age,
+                isPro,
+                language,
+                categoryName,
+            }),
         });
-        
-        setActiveSession({ chat, title: categoryName });
-        
-        // Initial "Hello" to kick off the AI's scene setting via Stream
-        const responseStream = await chat.sendMessageStream({ message: `Hi Amigo, I'm ready to practice ${categoryName}.` });
-        
+
+        if (!response.ok) {
+            const errBody = await response.json().catch(() => ({}));
+            throw new Error(errBody.error || `Request failed with status ${response.status}`);
+        }
+
         // Add placeholder message
         setMessages([{ role: 'ai', text: '' }]);
         setShowCustomInput(false);
 
         let fullText = "";
-        for await (const chunk of responseStream) {
-            const part = chunk as GenerateContentResponse;
-            fullText += part.text || "";
-            setMessages([{ role: 'ai', text: fullText }]);
-        }
+        await readSseStream(response, {
+            onSession: (sessionId) => {
+                setActiveSession({ sessionId, title: categoryName });
+            },
+            onDelta: (text) => {
+                fullText += text;
+                setMessages([{ role: 'ai', text: fullText }]);
+            },
+        });
     } catch (e) { 
         console.error(e);
         const errorMsg = language === 'mk' 
@@ -90,18 +123,31 @@ const PracticeRoomScreen: React.FC = () => {
       // Add empty AI response placeholder
       setMessages(prev => [...prev, { role: 'ai', text: '' }]);
 
-      const responseStream = await activeSession.chat.sendMessageStream({ message: textToSend });
-      let fullText = "";
-      
-      for await (const chunk of responseStream) {
-        const part = chunk as GenerateContentResponse;
-        fullText += part.text || "";
-        setMessages(prev => {
-           const updated = [...prev];
-           updated[updated.length - 1] = { role: 'ai', text: fullText };
-           return updated;
-        });
+      const response = await fetch('/api/gemini/practice/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: activeSession.sessionId,
+          message: textToSend,
+        }),
+      });
+
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => ({}));
+        throw new Error(errBody.error || `Request failed with status ${response.status}`);
       }
+
+      let fullText = "";
+      await readSseStream(response, {
+        onDelta: (text) => {
+          fullText += text;
+          setMessages(prev => {
+            const updated = [...prev];
+            updated[updated.length - 1] = { role: 'ai', text: fullText };
+            return updated;
+          });
+        },
+      });
     } catch (e) { 
       console.error(e);
       setMessages(prev => {
@@ -193,7 +239,14 @@ const PracticeRoomScreen: React.FC = () => {
                   </p>
                 </div>
                 <button 
-                  onClick={() => {setActiveSession(null); setMessages([]); setCustomDescription('');}} 
+                  onClick={() => {
+                    if (activeSession?.sessionId) {
+                      fetch(`/api/gemini/practice/${encodeURIComponent(activeSession.sessionId)}`, { method: 'DELETE' }).catch(() => {});
+                    }
+                    setActiveSession(null);
+                    setMessages([]);
+                    setCustomDescription('');
+                  }} 
                   className="text-[10px] font-black text-teal-600 uppercase tracking-widest hover:text-red-500 transition-colors"
                 >
                     {t('practice.end_sim')}

@@ -1,6 +1,5 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { GoogleGenAI } from "@google/genai";
 import { useAppContext } from '../context/AppContext';
 import ScreenWrapper from '../components/ScreenWrapper';
 import { Screen } from '../types';
@@ -32,21 +31,19 @@ const MoveScreen: React.FC = () => {
   const getNewTask = useCallback(async () => {
       setIsLoading(true);
       try {
-        // GUIDELINE: Always create a new GoogleGenAI instance right before making an API call to ensure latest config.
-        const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-        const prompt = `You are Amigo. ONE safe social mission for ${userName} (${age}yo). Max 1 short sentence. Language: ${language === 'mk' ? 'Macedonian' : 'English'}.`;
-        
-        const response = await ai.models.generateContent({
-          model: 'gemini-3-flash-preview',
-          contents: prompt,
-          config: { 
-            temperature: 1.0,
-            thinkingConfig: { thinkingBudget: 0 } 
-          }
+        const response = await fetch('/api/gemini/mission', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userName, age, language }),
         });
-        
-        // GUIDELINE: Use the .text property (not .text()) from the response.
-        const generatedText = response.text?.trim();
+
+        if (!response.ok) {
+          const errBody = await response.json().catch(() => ({}));
+          throw new Error(errBody.error || `Request failed with status ${response.status}`);
+        }
+
+        const data = await response.json();
+        const generatedText = typeof data.mission === 'string' ? data.mission.trim() : '';
         setTask(generatedText || (language === 'mk' ? "Поздрави некого денес!" : "Say hi to someone today!"));
       } catch (error) {
         console.error("Failed to generate mission:", error);

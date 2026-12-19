@@ -70,6 +70,7 @@ const HomeScreen: React.FC = () => {
                     rounded="rounded-full"
                     onClick={() => setCurrentScreen(Screen.SocialDecoder)}
                     className="w-28 h-28 sm:w-32 sm:h-32"
+                    labelClassName="text-[19px]"
                 />
                 <MenuButton 
                     title={t('home.practice')}
@@ -77,6 +78,7 @@ const HomeScreen: React.FC = () => {
                     rounded="rounded-full"
                     onClick={() => setCurrentScreen(Screen.PracticeRoom)}
                     className="w-28 h-28 sm:w-32 sm:h-32"
+                    labelClassName="text-[19px]"
                 />
             </div>
 
