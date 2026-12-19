@@ -5,12 +5,12 @@ import { Screen } from '../types';
 import ScreenWrapper from '../components/ScreenWrapper';
 import Logo from '../components/Logo';
 
-const MenuButton: React.FC<{ title: string; color: string; onClick: () => void; rounded: string; className?: string }> = ({ title, color, onClick, rounded, className = "" }) => (
+const MenuButton: React.FC<{ title: string; color: string; onClick: () => void; rounded: string; className?: string; labelClassName?: string }> = ({ title, color, onClick, rounded, className = "", labelClassName = "text-[14px] xs:text-lg sm:text-2xl" }) => (
     <button 
         onClick={onClick}
         className={`flex flex-col items-center justify-center transition-all active:scale-90 shadow-xl shadow-black/5 ${color} ${rounded} border-4 border-white group overflow-hidden ${className}`}
     >
-        <span className="text-[14px] xs:text-lg sm:text-2xl font-black uppercase tracking-widest text-white text-center leading-tight group-hover:scale-110 transition-transform px-4">
+        <span className={`${labelClassName} font-black uppercase tracking-widest text-white text-center leading-tight group-hover:scale-110 transition-transform px-4`}>
             {title}
         </span>
     </button>
