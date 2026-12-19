@@ -47,7 +47,7 @@ const cleanupSessions = () => {
 };
 
 const getGeminiClient = (): GoogleGenAI => {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.VITE_API_KEY)?.trim();
   if (!apiKey) {
     throw new ApiError(503, 'Gemini API key is not configured on the server.');
   }
