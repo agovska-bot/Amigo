@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 
-const MODEL_NAME = 'gemini-helium';
+const MODEL_NAME = 'gemini-3.5-flash-lite';
 const SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour
 const MAX_SESSIONS = 200;
 const MAX_TEXT_LENGTH = 2000;
@@ -89,6 +89,7 @@ const getErrorMessage = (err: unknown): { status: number; message: string } => {
 
 const sendJsonError = (res: Response, err: unknown) => {
   const { status, message } = getErrorMessage(err);
+  console.error(`[API Error ${status}]:`, message);
   res.status(status).json({ error: message });
 };
 
@@ -122,6 +123,7 @@ app.post('/api/gemini/tip', async (req: Request, res: Response) => {
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
       input: prompt,
+      generation_config: { thinking_level: 'minimal' },
       store: false,
       response_format: {
         type: 'text',
@@ -161,7 +163,8 @@ app.post('/api/gemini/decode', async (req: Request, res: Response) => {
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
       input: `Analyze for ${userName}: "${description}"`,
-      system_instruction: `You are Amigo. Help decode a social situation for a child. Lang: ${language}.`,
+      system_instruction: `You are Amigo. Help decode a social situation for a child. Lang: ${language === 'mk' ? 'Macedonian' : 'English'}.`,
+      generation_config: { thinking_level: 'minimal' },
       store: false,
       response_format: {
         type: 'text',
@@ -176,7 +179,7 @@ app.post('/api/gemini/decode', async (req: Request, res: Response) => {
                 properties: {
                   label: { type: 'string' },
                   text: { type: 'string' },
-                  icon: { type: 'string' },
+                  icon: { type: 'string', description: 'A single emoji character, e.g. 🤔, 💙, 💬' },
                 },
                 required: ['label', 'text', 'icon'],
               },
@@ -210,6 +213,7 @@ app.post('/api/gemini/calm/task', async (req: Request, res: Response) => {
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
       input: prompt,
+      generation_config: { thinking_level: 'minimal' },
       store: false,
       response_format: {
         type: 'text',
@@ -247,6 +251,7 @@ app.post('/api/gemini/calm/deep', async (req: Request, res: Response) => {
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
       input: prompt,
+      generation_config: { thinking_level: 'minimal' },
       store: false,
       response_format: {
         type: 'text',
@@ -284,6 +289,7 @@ app.post('/api/gemini/mission', async (req: Request, res: Response) => {
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
       input: prompt,
+      generation_config: { thinking_level: 'minimal' },
       store: false,
     });
 
