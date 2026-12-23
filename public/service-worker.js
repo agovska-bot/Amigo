@@ -1,4 +1,4 @@
-const CACHE_NAME = 'amigo-v5';
+const CACHE_NAME = 'amigo-v6';
 
 // Install event: Simply skip waiting to activate immediately
 self.addEventListener('install', (event) => {

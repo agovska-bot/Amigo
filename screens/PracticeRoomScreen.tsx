@@ -212,7 +212,7 @@ const PracticeRoomScreen: React.FC = () => {
 
   return (
     <ScreenWrapper title={t('practice.title')}>
-      <div className="h-full flex flex-col">
+      <div className="flex-1 min-h-0 flex flex-col">
         {!activeSession && !showCustomInput ? (
           <div className="space-y-6 animate-fadeIn pb-8">
             <div className="bg-white p-8 rounded-[2.5rem] border-4 border-slate-50 relative overflow-hidden shadow-2xl shadow-slate-100 mb-2">
@@ -275,7 +275,7 @@ const PracticeRoomScreen: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="flex flex-col h-[75vh] animate-fadeIn">
+          <div className="flex flex-col flex-1 min-h-0 animate-fadeIn">
             <div className="flex items-center justify-between mb-4 p-4 bg-slate-50 rounded-3xl border border-slate-100 shadow-sm">
                 <div className="flex items-center gap-3">
                   <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>

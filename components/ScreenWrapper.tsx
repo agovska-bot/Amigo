@@ -14,11 +14,11 @@ const ScreenWrapper: React.FC<ScreenWrapperProps> = ({ children, title, showBack
   const { setCurrentScreen } = useAppContext();
 
   return (
-    <div className="flex flex-col items-center justify-start min-h-screen w-full p-4 sm:p-6 relative overflow-x-hidden">
-      <div className="w-full max-w-md bg-white rounded-[2.5rem] shadow-2xl shadow-teal-900/10 flex flex-col min-h-[90vh] sm:min-h-[85vh] relative z-10 overflow-hidden border border-white">
-        <main className="flex-grow flex flex-col min-h-0">
+    <div className="flex flex-col items-center justify-center min-h-[100dvh] w-full p-4 sm:p-6 relative overflow-x-hidden">
+      <div className="w-full max-w-md bg-white rounded-[2.5rem] shadow-2xl shadow-teal-900/10 flex flex-col h-[calc(100dvh-2rem)] sm:h-[calc(100dvh-3rem)] max-h-[860px] relative z-10 overflow-hidden border border-white">
+        <main className="flex-1 flex flex-col min-h-0">
           {title && (
-            <header className="relative flex items-center justify-center p-6 sm:p-8 pb-0">
+            <header className="relative flex items-center justify-center p-6 sm:p-8 pb-2 shrink-0">
               {showBackButton && (
                 <button
                   onClick={() => setCurrentScreen(Screen.Home)}
@@ -33,12 +33,12 @@ const ScreenWrapper: React.FC<ScreenWrapperProps> = ({ children, title, showBack
               </h1>
             </header>
           )}
-          <div className="flex-grow flex flex-col relative overflow-y-auto px-6 sm:px-8 pb-6 sm:pb-8 pt-4 no-scrollbar">
+          <div className="flex-1 min-h-0 flex flex-col relative overflow-y-auto overscroll-contain px-6 sm:px-8 pb-8 pt-4">
             {children}
           </div>
         </main>
         {footerContent && (
-          <footer className="p-6 text-center text-gray-400 border-t border-gray-50 bg-gray-50/30">
+          <footer className="p-6 text-center text-gray-400 border-t border-gray-50 bg-gray-50/30 shrink-0">
             {footerContent}
           </footer>
         )}
