@@ -4,22 +4,35 @@ import React from 'react';
 interface LogoProps {
   className?: string;
   size?: number;
+  isWiggling?: boolean;
 }
 
-const Logo: React.FC<LogoProps> = ({ className = "", size = 100 }) => {
+const Logo: React.FC<LogoProps> = ({ className = "", size = 100, isWiggling = false }) => {
   return (
     <div className={`relative flex items-center justify-center ${className}`} style={{ width: size, height: size }}>
       <svg
         viewBox="0 0 200 200"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className="w-full h-full drop-shadow-lg"
+        className="w-full h-full drop-shadow-lg overflow-visible"
       >
-        {/* Antennas */}
-        <rect x="65" y="20" width="10" height="30" rx="5" fill="#0D9488" />
-        <rect x="125" y="20" width="10" height="30" rx="5" fill="#0D9488" />
-        <circle cx="70" cy="20" r="12" fill="#FACC15" />
-        <circle cx="130" cy="20" r="12" fill="#FACC15" />
+        {/* Left Antenna / Ear */}
+        <g
+          className={isWiggling ? 'amigo-ear-left' : ''}
+          style={{ transformOrigin: '70px 50px' }}
+        >
+          <rect x="65" y="20" width="10" height="30" rx="5" fill="#0D9488" />
+          <circle cx="70" cy="20" r="12" fill="#FACC15" />
+        </g>
+
+        {/* Right Antenna / Ear */}
+        <g
+          className={isWiggling ? 'amigo-ear-right' : ''}
+          style={{ transformOrigin: '130px 50px' }}
+        >
+          <rect x="125" y="20" width="10" height="30" rx="5" fill="#0D9488" />
+          <circle cx="130" cy="20" r="12" fill="#FACC15" />
+        </g>
         
         {/* Head Body */}
         <rect x="40" y="45" width="120" height="110" rx="40" fill="#14B8A6" />
@@ -46,6 +59,28 @@ const Logo: React.FC<LogoProps> = ({ className = "", size = 100 }) => {
           opacity="0.3"
         />
       </svg>
+      <style>{`
+        .amigo-ear-left {
+          animation: amigoEarLeft 0.5s ease-in-out;
+        }
+        .amigo-ear-right {
+          animation: amigoEarRight 0.5s ease-in-out;
+        }
+        @keyframes amigoEarLeft {
+          0%, 100% { transform: rotate(0deg); }
+          18% { transform: rotate(-18deg); }
+          38% { transform: rotate(16deg); }
+          58% { transform: rotate(-12deg); }
+          78% { transform: rotate(9deg); }
+        }
+        @keyframes amigoEarRight {
+          0%, 100% { transform: rotate(0deg); }
+          18% { transform: rotate(18deg); }
+          38% { transform: rotate(-16deg); }
+          58% { transform: rotate(12deg); }
+          78% { transform: rotate(-9deg); }
+        }
+      `}</style>
     </div>
   );
 };

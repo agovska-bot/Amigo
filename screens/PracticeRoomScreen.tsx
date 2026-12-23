@@ -2,6 +2,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAppContext } from '../context/AppContext';
 import ScreenWrapper from '../components/ScreenWrapper';
+import { SpeechButton } from '../components/SpeechButton';
+import { MicButton } from '../components/MicButton';
+import { useSpeech } from '../hooks/useSpeech';
+import { useVoiceInput } from '../hooks/useVoiceInput';
 
 type PracticeCategory = 'school' | 'friends' | 'digital' | 'custom';
 
@@ -77,7 +81,8 @@ interface PracticeSessionState {
 }
 
 const PracticeRoomScreen: React.FC = () => {
-  const { language, dailyPracticeTip, userName, age, ageGroup, t } = useAppContext();
+  const { language, dailyPracticeTip, userName, age, ageGroup, t, speechMode, showToast, completeStreakTask } = useAppContext();
+  const { isSupported, speakingId, loadingId, speak, stop } = useSpeech(language, (msg) => showToast(msg || t('speech.error')));
   
   const [activeSession, setActiveSession] = useState<PracticeSessionState | null>(null);
   const [messages, setMessages] = useState<{role: 'ai' | 'user', text: string}[]>([]);
@@ -87,7 +92,40 @@ const PracticeRoomScreen: React.FC = () => {
   const [showCustomInput, setShowCustomInput] = useState(false);
   
   const scrollRef = useRef<HTMLDivElement>(null);
+  const speechModeRef = useRef(speechMode);
+  const speakRef = useRef(speak);
+  const showCustomInputRef = useRef(showCustomInput);
   const isPro = ageGroup === '12+';
+
+  useEffect(() => {
+    showCustomInputRef.current = showCustomInput;
+  }, [showCustomInput]);
+
+  const voice = useVoiceInput({
+    language,
+    onTranscript: (spokenText) => {
+      if (showCustomInputRef.current) {
+        setCustomDescription((prev) => (prev.trim() ? `${prev.trim()} ${spokenText}` : spokenText));
+      } else {
+        setUserInput((prev) => (prev.trim() ? `${prev.trim()} ${spokenText}` : spokenText));
+      }
+      completeStreakTask('practice');
+    },
+    onError: (code) => {
+      if (code === 'permission') showToast(t('voice.permission_denied'));
+      else if (code === 'empty') showToast(t('voice.empty'));
+      else if (code === 'mic_error' || code === 'failed') showToast(t('voice.error'));
+      else showToast(code || t('voice.error'));
+    },
+  });
+
+  useEffect(() => {
+    speechModeRef.current = speechMode;
+  }, [speechMode]);
+
+  useEffect(() => {
+    speakRef.current = speak;
+  }, [speak]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -97,6 +135,10 @@ const PracticeRoomScreen: React.FC = () => {
 
   const startPractice = async (category: PracticeCategory, userDescription?: string) => {
     if (isLoading) return;
+    if (category === 'custom' && userDescription?.trim()) {
+      completeStreakTask('practice');
+    }
+    stop();
     setIsLoading(true);
     const categoryName = t(`practice.categories.${category}`);
     const contextPayload = {
@@ -140,6 +182,9 @@ const PracticeRoomScreen: React.FC = () => {
         if (!fullText.trim()) {
             throw new Error('Empty response from Amigo.');
         }
+        if (speechModeRef.current && isSupported) {
+            speakRef.current('practice-msg-0', fullText);
+        }
     } catch (e) { 
         console.error(e);
         const errorMsg = language === 'mk' 
@@ -151,9 +196,12 @@ const PracticeRoomScreen: React.FC = () => {
 
   const handleSendMessage = async () => {
     if (!userInput.trim() || !activeSession || isLoading) return;
+    completeStreakTask('practice');
     
     const textToSend = userInput.trim();
     const priorHistory = messages.filter(m => m.text.trim().length > 0);
+    const aiMsgIndex = messages.length + 1;
+    stop();
     setUserInput('');
     setMessages(prev => [...prev, { role: 'user', text: textToSend }]);
     setIsLoading(true);
@@ -192,6 +240,9 @@ const PracticeRoomScreen: React.FC = () => {
 
       if (!fullText.trim()) {
         throw new Error('Empty reply from Amigo.');
+      }
+      if (speechModeRef.current && isSupported) {
+        speakRef.current(`practice-msg-${aiMsgIndex}`, fullText);
       }
     } catch (e) { 
       console.error(e);
@@ -252,13 +303,24 @@ const PracticeRoomScreen: React.FC = () => {
                 <h3 className="text-2xl font-black text-slate-900 text-center">
                     {t('practice.categories.custom')}
                 </h3>
-                <textarea 
-                    className="w-full bg-slate-50 border-4 border-slate-100 p-6 rounded-[2.5rem] text-lg font-bold text-slate-800 outline-none focus:border-teal-400 focus:bg-white transition-all h-40 resize-none shadow-inner"
-                    placeholder={t('practice.custom_placeholder')}
-                    value={customDescription}
-                    onChange={(e) => setCustomDescription(e.target.value)}
-                    autoFocus
-                />
+                <div className="relative">
+                  <textarea 
+                      className="w-full bg-slate-50 border-4 border-slate-100 p-6 pr-16 pb-14 rounded-[2.5rem] text-lg font-bold text-slate-800 outline-none focus:border-teal-400 focus:bg-white transition-all h-40 resize-none shadow-inner"
+                      placeholder={t('practice.custom_placeholder')}
+                      value={customDescription}
+                      onChange={(e) => setCustomDescription(e.target.value)}
+                      autoFocus
+                  />
+                  <div className="absolute bottom-4 right-4">
+                    <MicButton
+                      isSupported={voice.isSupported}
+                      isRecording={voice.isRecording}
+                      isTranscribing={voice.isTranscribing}
+                      disabled={isLoading}
+                      onClick={voice.toggleRecording}
+                    />
+                  </div>
+                </div>
             </div>
             <button 
                 onClick={() => startPractice('custom', customDescription)}
@@ -268,7 +330,10 @@ const PracticeRoomScreen: React.FC = () => {
                 {isLoading ? '...' : t('practice.start')}
             </button>
             <button 
-                onClick={() => setShowCustomInput(false)}
+                onClick={() => {
+                  voice.stopRecording();
+                  setShowCustomInput(false);
+                }}
                 className="text-slate-300 font-black uppercase text-[10px] tracking-widest py-4"
             >
                 {language === 'mk' ? '‹ Назад' : '‹ Back'}
@@ -285,6 +350,8 @@ const PracticeRoomScreen: React.FC = () => {
                 </div>
                 <button 
                   onClick={() => {
+                    stop();
+                    voice.stopRecording();
                     if (activeSession?.sessionId) {
                       fetch(`/api/gemini/practice/${encodeURIComponent(activeSession.sessionId)}`, { method: 'DELETE' }).catch(() => {});
                     }
@@ -300,10 +367,23 @@ const PracticeRoomScreen: React.FC = () => {
 
             <div ref={scrollRef} className="flex-grow overflow-y-auto space-y-4 pb-6 px-1 no-scrollbar">
                 {messages.map((m, i) => (
-                    <div key={i} className={`flex ${m.role === 'ai' ? 'justify-start' : 'justify-end'} animate-slideUp`}>
+                    <div key={i} className={`flex flex-col ${m.role === 'ai' ? 'items-start' : 'items-end'} gap-1.5 animate-slideUp`}>
                         <div className={`max-w-[88%] p-5 rounded-[2rem] font-bold text-[15px] leading-relaxed whitespace-pre-wrap shadow-sm ${m.role === 'ai' ? 'bg-white text-slate-800 border-2 border-slate-50 rounded-bl-none' : 'bg-slate-900 text-white rounded-br-none'}`}>
                             {m.text || "..."}
                         </div>
+                        {m.role === 'ai' && m.text.trim() && !(isLoading && i === messages.length - 1) && (
+                          <div className="pl-2">
+                            <SpeechButton
+                              id={`practice-msg-${i}`}
+                              text={m.text}
+                              speakingId={speakingId}
+                              loadingId={loadingId}
+                              isSupported={isSupported}
+                              onToggle={speak}
+                              variant="subtle"
+                            />
+                          </div>
+                        )}
                     </div>
                 ))}
                 {isLoading && (
@@ -317,18 +397,26 @@ const PracticeRoomScreen: React.FC = () => {
                 )}
             </div>
 
-            <div className="mt-4 flex gap-2 bg-white p-2 rounded-[3rem] shadow-2xl shadow-slate-200 border-4 border-slate-50">
+            <div className="mt-4 flex items-center gap-2 bg-white p-2 rounded-[3rem] shadow-2xl shadow-slate-200 border-4 border-slate-50">
               <input 
-                className="flex-grow px-5 bg-transparent outline-none font-bold text-slate-800 placeholder-slate-200 text-lg" 
+                className="flex-1 min-w-0 pl-4 pr-1 bg-transparent outline-none font-bold text-slate-800 placeholder-slate-200 text-lg" 
                 placeholder={t('practice.say_something')} 
                 value={userInput} 
                 onChange={e => setUserInput(e.target.value)}
                 onKeyDown={e => e.key === 'Enter' && handleSendMessage()}
               />
+              <MicButton
+                isSupported={voice.isSupported}
+                isRecording={voice.isRecording}
+                isTranscribing={voice.isTranscribing}
+                disabled={isLoading}
+                onClick={voice.toggleRecording}
+                size="sm"
+              />
               <button 
                 onClick={handleSendMessage}
                 disabled={isLoading}
-                className="bg-teal-500 text-white w-14 h-14 rounded-full flex items-center justify-center font-black text-2xl active:scale-90 disabled:opacity-50 shadow-lg shadow-teal-200 transition-all"
+                className="bg-teal-500 text-white w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center font-black text-2xl shrink-0 active:scale-90 disabled:opacity-50 shadow-lg shadow-teal-200 transition-all"
               >
                 ➔
               </button>

@@ -4,10 +4,22 @@ import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 
 const MODEL_NAME = 'gemini-3.5-flash-lite';
+const TTS_MODEL_NAME = 'gemini-3.8-flash-lite-tts';
+const TRANSCRIBE_MODEL_NAME = 'gemini-3.5-transcribe';
 const SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour
 const MAX_SESSIONS = 200;
 const MAX_TEXT_LENGTH = 2000;
 const MAX_TRANSCRIPT_ITEMS = 60;
+const ALLOWED_TTS_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg',
+  'audio/wav',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/aac',
+]);
 
 class ApiError extends Error {
   status: number;
@@ -48,6 +60,34 @@ const getGeminiClient = (): GoogleGenAI => {
     apiKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
+};
+
+// Dedicated module-scope v1beta client for Gemini 3.8 TTS.
+let cachedAudioAi: GoogleGenAI | null = null;
+let cachedAudioApiKey: string | null = null;
+
+const getAudioClient = (): GoogleGenAI => {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY)?.trim();
+  if (!apiKey) {
+    throw new ApiError(503, 'Gemini API key is not configured on the server.');
+  }
+  if (!cachedAudioAi || cachedAudioApiKey !== apiKey) {
+    cachedAudioApiKey = apiKey;
+    cachedAudioAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedAudioAi;
+};
+
+const detectTtsLanguage = (text: string, fallbackLang: 'en' | 'mk'): string => {
+  const cyrillicMatches = text.match(/[\u0400-\u04FF]/g)?.length ?? 0;
+  const latinMatches = text.match(/[A-Za-z]/g)?.length ?? 0;
+  if (cyrillicMatches > 0 && cyrillicMatches >= latinMatches) return 'mk-MK';
+  if (latinMatches > 0 && latinMatches > cyrillicMatches) return 'en-US';
+  return fallbackLang === 'mk' ? 'mk-MK' : 'en-US';
 };
 
 const sanitizeString = (value: unknown, maxLen = MAX_TEXT_LENGTH): string => {
@@ -125,6 +165,7 @@ If ANY of these are detected (even mildly or indirectly):
 
 const app = express();
 app.disable('x-powered-by');
+app.use('/api/gemini/transcribe', express.json({ limit: '8mb' }));
 app.use(express.json({ limit: '64kb' }));
 
 // 1. Daily social practice tip
@@ -139,7 +180,11 @@ app.post('/api/gemini/tip', async (req: Request, res: Response) => {
     }
 
     const ai = getGeminiClient();
-    const prompt = `Generate 1 short social tip for ${userName} (${age}yo). Lang: ${language === 'mk' ? 'Macedonian' : 'English'}. JSON only.`;
+    const langInstruction =
+      language === 'mk'
+        ? 'Macedonian (strictly Cyrillic alphabet / кирилица — NEVER write in Latin script)'
+        : 'English';
+    const prompt = `Generate 1 short social tip for ${userName} (${age}yo). Lang: ${langInstruction}. JSON only.`;
 
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
@@ -236,7 +281,11 @@ app.post('/api/gemini/calm/task', async (req: Request, res: Response) => {
     const language = sanitizeLanguage(req.body?.language);
 
     const ai = getGeminiClient();
-    const prompt = `You are Amigo, a calming social translator. Generate one short, unique, and minimalist calming thought for a ${ageGroup} year old. Focus on being grounded, safe, and positive. Language: ${language === 'mk' ? 'Macedonian' : 'English'}. Respond strictly in JSON format.`;
+    const langInstruction =
+      language === 'mk'
+        ? 'Macedonian (STRICTLY write in Macedonian Cyrillic alphabet / кирилица. NEVER use Latin letters or Latin transliteration.)'
+        : 'English';
+    const prompt = `You are Amigo, a calming social translator. Generate one short, unique, and minimalist calming thought for a ${ageGroup} year old. Focus on being grounded, safe, and positive. Language: ${langInstruction}. Respond strictly in JSON format.`;
 
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
@@ -249,7 +298,13 @@ app.post('/api/gemini/calm/task', async (req: Request, res: Response) => {
         schema: {
           type: 'object',
           properties: {
-            thought: { type: 'string', description: 'The calming thought text' },
+            thought: {
+              type: 'string',
+              description:
+                language === 'mk'
+                  ? 'The calming thought written strictly in Macedonian Cyrillic script (кирилица), never Latin.'
+                  : 'The calming thought text',
+            },
           },
           required: ['thought'],
         },
@@ -274,7 +329,11 @@ app.post('/api/gemini/calm/deep', async (req: Request, res: Response) => {
     const randomTheme = CALM_THEMES[Math.floor(Math.random() * CALM_THEMES.length)];
 
     const ai = getGeminiClient();
-    const prompt = `Generate a very short (max 2 sentences) mental imagery exercise for relaxation. Theme: "${randomTheme}". Target age: ${ageGroup}. Language: ${language === 'mk' ? 'Macedonian' : 'English'}. Respond strictly in JSON format.`;
+    const langInstruction =
+      language === 'mk'
+        ? 'Macedonian (STRICTLY write in Macedonian Cyrillic alphabet / кирилица. NEVER use Latin letters or Latin transliteration.)'
+        : 'English';
+    const prompt = `Generate a very short (max 2 sentences) mental imagery exercise for relaxation. Theme: "${randomTheme}". Target age: ${ageGroup}. Language: ${langInstruction}. Respond strictly in JSON format.`;
 
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
@@ -287,7 +346,13 @@ app.post('/api/gemini/calm/deep', async (req: Request, res: Response) => {
         schema: {
           type: 'object',
           properties: {
-            exercise: { type: 'string', description: 'The mental imagery text' },
+            exercise: {
+              type: 'string',
+              description:
+                language === 'mk'
+                  ? 'The mental imagery text written strictly in Macedonian Cyrillic script (кирилица), never Latin.'
+                  : 'The mental imagery text',
+            },
           },
           required: ['exercise'],
         },
@@ -312,7 +377,11 @@ app.post('/api/gemini/mission', async (req: Request, res: Response) => {
     const language = sanitizeLanguage(req.body?.language);
 
     const ai = getGeminiClient();
-    const prompt = `You are Amigo. ONE safe social mission for ${userName} (${age}yo). Max 1 short sentence. Language: ${language === 'mk' ? 'Macedonian' : 'English'}.`;
+    const langInstruction =
+      language === 'mk'
+        ? 'Macedonian (strictly Cyrillic alphabet / кирилица — NEVER write in Latin script)'
+        : 'English';
+    const prompt = `You are Amigo. ONE safe social mission for ${userName} (${age}yo). Max 1 short sentence. Language: ${langInstruction}.`;
 
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
@@ -611,6 +680,161 @@ app.delete('/api/gemini/practice/:sessionId', (req: Request, res: Response) => {
     practiceSessions.delete(sessionId);
   }
   res.status(204).end();
+});
+
+// 9. Human-sounding Text-to-Speech via Gemini 3.8 Flash Lite TTS (v1beta)
+app.post('/api/gemini/tts', async (req: Request, res: Response) => {
+  try {
+    const text = sanitizeString(req.body?.text, MAX_TEXT_LENGTH);
+    if (!text) {
+      throw new ApiError(400, 'text is required.');
+    }
+    const fallbackLang = sanitizeLanguage(req.body?.language);
+    const requestedVoice = sanitizeString(req.body?.voice, 32);
+    const voice = ALLOWED_TTS_VOICES.has(requestedVoice) ? requestedVoice : 'Kore';
+    const langCode = detectTtsLanguage(text, fallbackLang);
+    const style =
+      langCode === 'mk-MK'
+        ? 'Зборувај со топол, нежен, природен и смирувачки човечки глас на македонски јазик, како грижлив и пријателски соговорник.'
+        : 'Warm, gentle, natural, empathetic human voice speaking softly and clearly like a caring, friendly companion.';
+
+    const audioAi = getAudioClient();
+    const interaction = await audioAi.interactions.create({
+      model: TTS_MODEL_NAME,
+      input: [
+        {
+          type: 'text',
+          text,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style,
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: langCode,
+            voice,
+          },
+        ],
+      },
+      store: false,
+    });
+
+    const audio = interaction.output_audio;
+    if (!audio?.data) {
+      throw new ApiError(502, 'Gemini TTS did not return audio data.');
+    }
+
+    const wavBuffer = Buffer.from(audio.data, 'base64');
+    res.setHeader('Content-Type', audio.mime_type || 'audio/wav');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(wavBuffer);
+  } catch (err) {
+    sendJsonError(res, err);
+  }
+});
+
+const detectAudioMimeFromBytes = (buf: Buffer, fallbackMime: string): string => {
+  if (buf.length >= 12) {
+    if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WAVE') {
+      return 'audio/wav';
+    }
+    if (buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+      return 'audio/mp4';
+    }
+  }
+  if (buf.length >= 4) {
+    if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+      return 'audio/webm';
+    }
+    if (buf.subarray(0, 4).toString('ascii') === 'OggS') {
+      return 'audio/ogg';
+    }
+  }
+  if (buf.length >= 3 && buf.subarray(0, 3).toString('ascii') === 'ID3') {
+    return 'audio/mpeg';
+  }
+  if (buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xf0) === 0xf0) {
+    return (buf[1] & 0x06) === 0 ? 'audio/aac' : 'audio/mpeg';
+  }
+  return ALLOWED_AUDIO_MIME_TYPES.has(fallbackMime) ? fallbackMime : 'audio/webm';
+};
+
+// 10. Voice Input Transcription via Gemini 3.5 Transcribe (v1beta)
+app.post('/api/gemini/transcribe', async (req: Request, res: Response) => {
+  try {
+    const rawInput = typeof req.body?.audio === 'string' ? req.body.audio.trim() : '';
+    if (!rawInput) {
+      res.json({ text: '' });
+      return;
+    }
+
+    const strippedBase64 = rawInput.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+    const audioBuffer = Buffer.from(strippedBase64, 'base64');
+    if (audioBuffer.length < 512) {
+      res.json({ text: '' });
+      return;
+    }
+
+    const rawMime = sanitizeString(req.body?.mimeType, 64).split(';')[0].trim().toLowerCase();
+    const mimeType = detectAudioMimeFromBytes(audioBuffer, rawMime);
+    const fallbackLang = sanitizeLanguage(req.body?.language);
+
+    const prompt =
+      fallbackLang === 'mk'
+        ? 'Transcribe this spoken audio accurately in Macedonian.'
+        : 'Transcribe this spoken audio accurately in English.';
+
+    const audioAi = getAudioClient();
+    const interaction = await audioAi.interactions.create({
+      model: TRANSCRIBE_MODEL_NAME,
+      input: [
+        {
+          type: 'audio',
+          data: audioBuffer.toString('base64'),
+          mime_type: mimeType,
+        },
+        {
+          type: 'text',
+          text: prompt,
+        },
+      ],
+      store: false,
+    });
+
+    let text = (interaction.output_text || '').trim();
+
+    if (fallbackLang === 'mk' && text) {
+      const ai = getGeminiClient();
+      const mkNormalized = await ai.interactions.create({
+        model: MODEL_NAME,
+        input: text,
+        system_instruction:
+          'You convert speech transcripts strictly into natural standard Macedonian (mk-MK) using ONLY the Macedonian Cyrillic alphabet (а б в г д ѓ е ж з ѕ и ј к л љ м н њ о п р с т ќ у ф х ц ч џ ш). Never use Bulgarian spellings (like ъ, ь, ю, я, щ, й, днес, малко, училище, тъжно), never use Serbian spellings, never use Latin letters, and never use English. Preserve the exact meaning of the speaker (if the transcript is in Bulgarian, Serbian, Latin, or English, convert/translate it naturally into standard Macedonian Cyrillic). Return ONLY the converted plain text with natural punctuation and no quotes or explanations.',
+        generation_config: { thinking_level: 'minimal' },
+        store: false,
+      });
+      const converted = (mkNormalized.output_text || '').trim();
+      if (converted) {
+        text = converted;
+      }
+    }
+
+    res.json({ text });
+  } catch (err) {
+    const { status, message } = getErrorMessage(err);
+    if (status === 400 && /empty|corrupted|malformed/i.test(message)) {
+      console.warn('[Transcribe] Skipping empty/malformed audio clip:', message);
+      res.json({ text: '' });
+      return;
+    }
+    sendJsonError(res, err);
+  }
 });
 
 export default app;

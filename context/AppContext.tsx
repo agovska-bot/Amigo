@@ -1,7 +1,63 @@
 
-import React, { createContext, useContext, useState, ReactNode, useCallback, useMemo, Dispatch, SetStateAction, useEffect } from 'react';
+import React, { createContext, useContext, useState, ReactNode, useCallback, useMemo, Dispatch, SetStateAction, useEffect, useRef } from 'react';
 import useLocalStorage from '../hooks/useLocalStorage';
-import { Screen, AgeGroup, Language, ActiveTasks } from '../types';
+import { stopAllSpeech } from '../hooks/useSpeech';
+import { Screen, AgeGroup, Language, ActiveTasks, StreakState, StreakTaskKey } from '../types';
+
+const EMPTY_STREAK_TASKS = { why: false, practice: false, calm: false };
+
+const getLocalDateKey = (date: Date = new Date()): string => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const getYesterdayDateKey = (now: Date = new Date()): string => {
+  const prev = new Date(now);
+  prev.setHours(0, 0, 0, 0);
+  prev.setDate(prev.getDate() - 1);
+  return getLocalDateKey(prev);
+};
+
+const getMsUntilNextMidnight = (now: Date = new Date()): number => {
+  const next = new Date(now);
+  next.setHours(24, 0, 0, 250);
+  return Math.max(1000, next.getTime() - now.getTime());
+};
+
+const createInitialStreakState = (): StreakState => ({
+  count: 0,
+  lastCompletedDate: null,
+  taskDate: getLocalDateKey(),
+  todayTasks: { ...EMPTY_STREAK_TASKS },
+});
+
+const normalizeStreak = (raw: StreakState | null | undefined, now: Date = new Date()): StreakState => {
+  const today = getLocalDateKey(now);
+  const yesterday = getYesterdayDateKey(now);
+  const safeCount =
+    raw && typeof raw.count === 'number' && Number.isFinite(raw.count) && raw.count >= 0
+      ? Math.floor(raw.count)
+      : 0;
+  const lastCompletedDate = raw?.lastCompletedDate ?? null;
+  const count = lastCompletedDate === today || lastCompletedDate === yesterday ? safeCount : 0;
+  const todayTasks =
+    raw?.taskDate === today && raw?.todayTasks
+      ? {
+          why: Boolean(raw.todayTasks.why),
+          practice: Boolean(raw.todayTasks.practice),
+          calm: Boolean(raw.todayTasks.calm),
+        }
+      : { ...EMPTY_STREAK_TASKS };
+
+  return {
+    count,
+    lastCompletedDate: count === 0 ? null : lastCompletedDate,
+    taskDate: today,
+    todayTasks,
+  };
+};
 
 interface PracticeScenario {
   title: string;
@@ -33,6 +89,10 @@ interface AppContextType {
   resetApp: () => void;
   installPrompt: any;
   triggerInstall: () => Promise<void>;
+  speechMode: boolean;
+  setSpeechMode: Dispatch<SetStateAction<boolean>>;
+  streak: StreakState;
+  completeStreakTask: (task: StreakTaskKey) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -77,6 +137,35 @@ const translations: Record<string, any> = {
       better: "I feel better",
       done: "Done",
       step_label: "Step"
+    },
+    speech: {
+      mode: "Speech Mode",
+      on: "ON",
+      off: "OFF",
+      listen: "Listen",
+      stop: "Stop",
+      loading: "Loading...",
+      error: "Couldn't generate voice right now.",
+      listen_all: "Listen all"
+    },
+    voice: {
+      speak: "Speak",
+      stop: "Stop recording",
+      transcribing: "Listening...",
+      permission_denied: "Microphone access was blocked.",
+      empty: "I didn't catch that. Try speaking again.",
+      error: "Couldn't transcribe audio right now."
+    },
+    streak: {
+      day: "day",
+      days: "days",
+      label: "Daily Streak",
+      done_today: "Today's streak complete!",
+      reset_hint: "Resets at 00:00",
+      why: "Why?",
+      practice: "Practice",
+      calm: "Chill",
+      toast_up: "Streak up!",
     }
   },
   mk: {
@@ -118,6 +207,35 @@ const translations: Record<string, any> = {
       better: "Се чувствувам подобро",
       done: "Заврши",
       step_label: "Чекор"
+    },
+    speech: {
+      mode: "Говор",
+      on: "УКЛ",
+      off: "ИСКЛ",
+      listen: "Слушај",
+      stop: "Стоп",
+      loading: "Се вчитува...",
+      error: "Не можев да генерирам глас во моментов.",
+      listen_all: "Слушај сè"
+    },
+    voice: {
+      speak: "Зборувај",
+      stop: "Стоп",
+      transcribing: "Слушам...",
+      permission_denied: "Пристапот до микрофонот е блокиран.",
+      empty: "Не те слушнав убаво. Пробај пак.",
+      error: "Не можев да го претворам гласот во текст."
+    },
+    streak: {
+      day: "ден",
+      days: "дена",
+      label: "Дневна серија",
+      done_today: "Денешната серија е завршена!",
+      reset_hint: "Се обновува во 00:00",
+      why: "Зошто?",
+      practice: "Вежбање",
+      calm: "Опуштање",
+      toast_up: "Серијата порасна!",
     }
   }
 };
@@ -132,7 +250,58 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [installPrompt, setInstallPrompt] = useState<any>(null);
 
   const [dailyPracticeTip, setDailyPracticeTip] = useLocalStorage<string>('dailyPracticeTip', '');
+  const [speechMode, setSpeechMode] = useLocalStorage<boolean>('speechMode', false);
+  const [rawStreak, setRawStreak] = useLocalStorage<StreakState>('amigoStreak', createInitialStreakState());
   const [isPracticeSyncing, setIsPracticeSyncing] = useState(false);
+
+  const streak = useMemo(() => normalizeStreak(rawStreak), [rawStreak]);
+
+  // Sync streak state automatically at 00:00 local time and when returning to the app.
+  useEffect(() => {
+    const syncStreak = () => {
+      setRawStreak((prev) => {
+        const normalized = normalizeStreak(prev);
+        if (
+          prev.count === normalized.count &&
+          prev.lastCompletedDate === normalized.lastCompletedDate &&
+          prev.taskDate === normalized.taskDate &&
+          prev.todayTasks?.why === normalized.todayTasks.why &&
+          prev.todayTasks?.practice === normalized.todayTasks.practice &&
+          prev.todayTasks?.calm === normalized.todayTasks.calm
+        ) {
+          return prev;
+        }
+        return normalized;
+      });
+    };
+
+    syncStreak();
+
+    let midnightTimer: number | null = null;
+    const scheduleMidnight = () => {
+      midnightTimer = window.setTimeout(() => {
+        syncStreak();
+        scheduleMidnight();
+      }, getMsUntilNextMidnight());
+    };
+    scheduleMidnight();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncStreak();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      if (midnightTimer !== null) window.clearTimeout(midnightTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [setRawStreak]);
+
+  useEffect(() => {
+    stopAllSpeech();
+  }, [currentScreen]);
 
   useEffect(() => {
     const handler = (e: any) => {
@@ -180,6 +349,44 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     return value;
   }, [language]);
+
+  const prevStreakCountRef = useRef<number>(streak.count);
+
+  useEffect(() => {
+    if (streak.count > prevStreakCountRef.current) {
+      const unit = streak.count === 1 ? t('streak.day') : t('streak.days');
+      showToast(`🔥 ${t('streak.toast_up')} ${streak.count} ${unit}`);
+    }
+    prevStreakCountRef.current = streak.count;
+  }, [streak.count, showToast, t]);
+
+  const completeStreakTask = useCallback((task: StreakTaskKey) => {
+    setRawStreak((prev) => {
+      const normalized = normalizeStreak(prev);
+      if (normalized.todayTasks[task]) {
+        return normalized;
+      }
+      const nextTasks = { ...normalized.todayTasks, [task]: true };
+      const allDone = nextTasks.why && nextTasks.practice && nextTasks.calm;
+      const today = getLocalDateKey();
+      const yesterday = getYesterdayDateKey();
+
+      let nextCount = normalized.count;
+      let nextLastCompleted = normalized.lastCompletedDate;
+
+      if (allDone && normalized.lastCompletedDate !== today) {
+        nextCount = normalized.lastCompletedDate === yesterday ? normalized.count + 1 : 1;
+        nextLastCompleted = today;
+      }
+
+      return {
+        count: nextCount,
+        lastCompletedDate: nextLastCompleted,
+        taskDate: today,
+        todayTasks: nextTasks,
+      };
+    });
+  }, [setRawStreak]);
 
   const resetApp = useCallback(() => {
     window.localStorage.clear();
@@ -236,11 +443,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     t,
     resetApp,
     installPrompt,
-    triggerInstall
+    triggerInstall,
+    speechMode,
+    setSpeechMode,
+    streak,
+    completeStreakTask
   }), [
     currentScreen, userName, setUserName, toastMessage, showToast, birthDate, setBirthDate, 
     age, ageGroup, language, setLanguage, activeTasks, setActiveTask, 
-    dailyPracticeTip, isPracticeSyncing, refreshPracticeData, t, resetApp, installPrompt, triggerInstall
+    dailyPracticeTip, isPracticeSyncing, refreshPracticeData, t, resetApp, installPrompt, triggerInstall,
+    speechMode, setSpeechMode, streak, completeStreakTask
   ]);
 
   return (

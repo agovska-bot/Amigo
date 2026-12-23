@@ -2,9 +2,44 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAppContext } from '../context/AppContext';
 import ScreenWrapper from '../components/ScreenWrapper';
+import { SpeechButton } from '../components/SpeechButton';
+import { useSpeech } from '../hooks/useSpeech';
+
+const CALIB_GLOW_STYLES = `
+  .glow-calib {
+    background-size: 200% 200%;
+    animation: calibGlow 2.4s ease-in-out infinite, calibShift 3.6s ease infinite;
+  }
+  .glow-calib::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 25%, rgba(255, 255, 255, 0.5) 50%, transparent 75%);
+    transform: translateX(-100%);
+    animation: calibShine 2.8s ease-in-out infinite;
+    pointer-events: none;
+  }
+  @keyframes calibGlow {
+    0%, 100% {
+      box-shadow: 0 0 12px rgba(249, 115, 22, 0.45), 0 0 24px rgba(250, 204, 21, 0.35);
+    }
+    50% {
+      box-shadow: 0 0 22px rgba(249, 115, 22, 0.8), 0 0 38px rgba(250, 204, 21, 0.7);
+    }
+  }
+  @keyframes calibShift {
+    0%, 100% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+  }
+  @keyframes calibShine {
+    0% { transform: translateX(-120%); }
+    60%, 100% { transform: translateX(120%); }
+  }
+`;
 
 const CalmZoneScreen: React.FC = () => {
-  const { ageGroup, language, t, showToast } = useAppContext();
+  const { ageGroup, language, t, showToast, completeStreakTask } = useAppContext();
+  const { isSupported, speakingId, loadingId, speak, stop } = useSpeech(language, (msg) => showToast(msg || t('speech.error')));
   const [task, setTask] = useState<string>('');
   const [deepCalibThought, setDeepCalibThought] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
@@ -83,20 +118,43 @@ const CalmZoneScreen: React.FC = () => {
   useEffect(() => {
     // Only fetch if we don't have a task yet or when explicitly returning to menu
     if (mode === 'menu' && !task) getNewTask();
-    if (mode === 'breathe' && !deepCalibThought) getNewDeepCalib();
-  }, [mode, getNewTask, getNewDeepCalib, task, deepCalibThought]);
+    if (mode === 'breathe') {
+      completeStreakTask('calm');
+      if (!deepCalibThought) getNewDeepCalib();
+    }
+    if (mode === 'grounding') {
+      completeStreakTask('calm');
+    }
+  }, [mode, getNewTask, getNewDeepCalib, task, deepCalibThought, completeStreakTask]);
 
   if (mode === 'breathe') {
       return (
           <ScreenWrapper title={t('chill.calibration_label')}>
-              <div className="flex flex-col items-center justify-center h-full text-center space-y-12 py-10">
-                  <div className="space-y-8 animate-fadeIn">
-                      <div className="text-5xl mb-4">🧘</div>
-                      <h2 className="text-2xl font-black text-slate-800 px-6">
+              <div className="flex flex-col items-center w-full text-center space-y-8 py-4 pb-6">
+                  <div className="space-y-6 w-full animate-fadeIn">
+                      <div className="text-5xl">🧘</div>
+                      <h2 className="text-2xl font-black text-slate-800 px-4">
                         {language === 'mk' ? "Фокусирај се на ритамот на твоите мисли" : "Focus on the rhythm of your thoughts"}
                       </h2>
-                      <div className="p-8 bg-teal-50 rounded-[2rem] border-2 border-teal-100 italic font-bold text-teal-900 leading-relaxed min-h-[180px] flex items-center justify-center">
-                        {deepCalibThought || (
+                      <div className="p-6 sm:p-8 bg-teal-50 rounded-[2rem] border-2 border-teal-100 italic font-bold text-teal-900 leading-relaxed min-h-[160px] flex flex-col items-center justify-center gap-4">
+                        {deepCalibThought ? (
+                          <>
+                            <div className="w-full max-h-[260px] overflow-y-auto overscroll-contain px-2">
+                              <p className="whitespace-pre-wrap">{deepCalibThought}</p>
+                            </div>
+                            <div className="not-italic shrink-0">
+                              <SpeechButton
+                                id="calm-deep"
+                                text={deepCalibThought}
+                                speakingId={speakingId}
+                                loadingId={loadingId}
+                                isSupported={isSupported}
+                                onToggle={speak}
+                                variant="light"
+                              />
+                            </div>
+                          </>
+                        ) : (
                            <div className="flex gap-1">
                              <div className="w-2 h-2 bg-teal-400 rounded-full animate-bounce"></div>
                              <div className="w-2 h-2 bg-teal-400 rounded-full animate-bounce [animation-delay:-0.15s]"></div>
@@ -105,21 +163,22 @@ const CalmZoneScreen: React.FC = () => {
                         )}
                       </div>
                   </div>
-                  <div className="flex flex-col gap-4 w-full px-8">
+                  <div className="flex flex-col gap-4 w-full px-4 shrink-0">
                     <button 
-                      onClick={getNewDeepCalib} 
-                      className="w-full bg-teal-500 text-white py-4 rounded-3xl font-black uppercase tracking-widest text-xs shadow-lg active:scale-95 transition-transform"
+                      onClick={() => { stop(); getNewDeepCalib(); }} 
+                      className="w-full bg-gradient-to-r from-orange-500 via-amber-400 to-yellow-400 text-white py-4 rounded-3xl font-black uppercase tracking-widest text-xs border border-yellow-200/80 active:scale-95 transition-transform glow-calib relative overflow-hidden"
                     >
-                        {t('chill.request_new')}
+                        <span className="relative z-10 drop-shadow-sm">{t('chill.request_new')}</span>
                     </button>
                     <button 
-                      onClick={() => setMode('menu')} 
+                      onClick={() => { stop(); setMode('menu'); }} 
                       className="w-full bg-slate-900 text-white py-4 rounded-3xl font-black uppercase tracking-widest text-xs shadow-xl active:scale-95 transition-transform"
                     >
                         {t('chill.done')}
                     </button>
                   </div>
               </div>
+              <style>{CALIB_GLOW_STYLES}</style>
           </ScreenWrapper>
       );
   }
@@ -127,7 +186,7 @@ const CalmZoneScreen: React.FC = () => {
   if (mode === 'grounding') {
     return (
         <ScreenWrapper title={t('chill.calibration_label')}>
-            <div className="flex flex-col items-start h-full space-y-6 py-4 overflow-y-auto no-scrollbar">
+            <div className="flex flex-col items-start w-full space-y-6 py-4 pb-6">
                 <div className="bg-orange-50 p-4 rounded-2xl border border-orange-100 w-full mb-2">
                   <p className="text-xs font-black text-orange-600 uppercase tracking-widest mb-1">{t('chill.grounding_technique')}</p>
                   <p className="text-[10px] font-bold text-orange-800 opacity-80">{t('chill.grounding_desc')}</p>
@@ -160,10 +219,10 @@ const CalmZoneScreen: React.FC = () => {
 
   return (
     <ScreenWrapper title={t('chill.title')}>
-      <div className="flex flex-col items-center h-full space-y-10 pt-4">
-        <div className="w-full bg-emerald-50 p-10 rounded-[2.5rem] border-2 border-emerald-100 shadow-sm relative overflow-hidden">
-            <div className="absolute top-0 right-0 p-4 opacity-10 text-4xl">🍃</div>
-            <p className="text-emerald-600 font-black uppercase tracking-[0.4em] text-[10px] mb-6">{t('chill.calibration_label')}</p>
+      <div className="flex flex-col items-center w-full space-y-8 pt-2 pb-6">
+        <div className="w-full bg-emerald-50 p-8 sm:p-10 rounded-[2.5rem] border-2 border-emerald-100 shadow-sm relative overflow-hidden shrink-0">
+            <div className="absolute top-0 right-0 p-4 opacity-10 text-4xl pointer-events-none">🍃</div>
+            <p className="text-emerald-600 font-black uppercase tracking-[0.4em] text-[10px] mb-5">{t('chill.calibration_label')}</p>
             {isLoading ? (
                 <div className="h-20 flex items-center justify-center">
                     <div className="flex gap-1">
@@ -173,7 +232,24 @@ const CalmZoneScreen: React.FC = () => {
                     </div>
                 </div>
             ) : (
-                <p className="text-2xl font-black text-emerald-900 leading-tight italic">"{task || (language === 'mk' ? 'Земи длабок здив...' : 'Take a deep breath...')}"</p>
+                <div className="space-y-4">
+                  <div className="max-h-[240px] overflow-y-auto overscroll-contain pr-2">
+                    <p className="text-2xl font-black text-emerald-900 leading-tight italic whitespace-pre-wrap">"{task || (language === 'mk' ? 'Земи длабок здив...' : 'Take a deep breath...')}"</p>
+                  </div>
+                  {task && (
+                    <div className="flex justify-end shrink-0">
+                      <SpeechButton
+                        id="calm-task"
+                        text={task}
+                        speakingId={speakingId}
+                        loadingId={loadingId}
+                        isSupported={isSupported}
+                        onToggle={speak}
+                        variant="subtle"
+                      />
+                    </div>
+                  )}
+                </div>
             )}
         </div>
         
@@ -197,12 +273,13 @@ const CalmZoneScreen: React.FC = () => {
             <button 
                 onClick={getNewTask} 
                 disabled={isLoading}
-                className="w-full py-6 rounded-2xl font-black text-[10px] uppercase tracking-[0.3em] bg-slate-50 text-slate-400 border border-slate-100 active:bg-slate-100 transition-colors disabled:opacity-50"
+                className="w-full py-6 rounded-2xl font-black text-[11px] uppercase tracking-[0.3em] bg-gradient-to-r from-orange-500 via-amber-400 to-yellow-400 text-white border border-yellow-200/80 active:scale-95 transition-transform disabled:opacity-50 glow-calib relative overflow-hidden"
             >
-                {t('chill.request_new')}
+                <span className="relative z-10 drop-shadow-sm">{t('chill.request_new')}</span>
             </button>
         </div>
       </div>
+      <style>{CALIB_GLOW_STYLES}</style>
     </ScreenWrapper>
   );
 };
