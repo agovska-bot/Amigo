@@ -5,6 +5,27 @@ import ScreenWrapper from '../components/ScreenWrapper';
 
 type PracticeCategory = 'school' | 'friends' | 'digital' | 'custom';
 
+const processSseLine = (
+  rawLine: string,
+  handlers: {
+    onSession?: (sessionId: string) => void;
+    onDelta: (text: string) => void;
+  }
+) => {
+  const line = rawLine.trim();
+  if (!line.startsWith('data:')) return;
+  const jsonStr = line.slice(5).trim();
+  if (!jsonStr) return;
+  const event = JSON.parse(jsonStr);
+  if (event.type === 'session' && typeof event.sessionId === 'string') {
+    handlers.onSession?.(event.sessionId);
+  } else if (event.type === 'delta' && typeof event.text === 'string') {
+    handlers.onDelta(event.text);
+  } else if (event.type === 'error') {
+    throw new Error(typeof event.message === 'string' ? event.message : 'Streaming error.');
+  }
+};
+
 const readSseStream = async (
   response: Response,
   handlers: {
@@ -29,26 +50,36 @@ const readSseStream = async (
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line.startsWith('data:')) continue;
-      const jsonStr = line.slice(5).trim();
-      if (!jsonStr) continue;
-      const event = JSON.parse(jsonStr);
-      if (event.type === 'session' && typeof event.sessionId === 'string') {
-        handlers.onSession?.(event.sessionId);
-      } else if (event.type === 'delta' && typeof event.text === 'string') {
-        handlers.onDelta(event.text);
-      } else if (event.type === 'error') {
-        throw new Error(typeof event.message === 'string' ? event.message : 'Streaming error.');
-      }
+      processSseLine(rawLine, handlers);
+    }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    for (const rawLine of buffer.split('\n')) {
+      processSseLine(rawLine, handlers);
     }
   }
 };
 
+interface PracticeSessionState {
+  sessionId: string;
+  title: string;
+  context: {
+    category: PracticeCategory;
+    userDescription?: string;
+    userName: string | null;
+    age: number | null;
+    isPro: boolean;
+    language: string | null;
+    categoryName: string;
+  };
+}
+
 const PracticeRoomScreen: React.FC = () => {
   const { language, dailyPracticeTip, userName, age, ageGroup, t } = useAppContext();
   
-  const [activeSession, setActiveSession] = useState<{ sessionId: string; title: string } | null>(null);
+  const [activeSession, setActiveSession] = useState<PracticeSessionState | null>(null);
   const [messages, setMessages] = useState<{role: 'ai' | 'user', text: string}[]>([]);
   const [userInput, setUserInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -65,22 +96,29 @@ const PracticeRoomScreen: React.FC = () => {
   }, [messages, isLoading]);
 
   const startPractice = async (category: PracticeCategory, userDescription?: string) => {
+    if (isLoading) return;
     setIsLoading(true);
     const categoryName = t(`practice.categories.${category}`);
+    const contextPayload = {
+      category,
+      userDescription,
+      userName,
+      age,
+      isPro,
+      language,
+      categoryName,
+    };
+
+    // Enter chat view immediately so the user sees loading feedback right away
+    setActiveSession({ sessionId: '', title: categoryName, context: contextPayload });
+    setMessages([{ role: 'ai', text: '' }]);
+    setShowCustomInput(false);
     
     try {
         const response = await fetch('/api/gemini/practice/start', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                category,
-                userDescription,
-                userName,
-                age,
-                isPro,
-                language,
-                categoryName,
-            }),
+            body: JSON.stringify(contextPayload),
         });
 
         if (!response.ok) {
@@ -88,20 +126,20 @@ const PracticeRoomScreen: React.FC = () => {
             throw new Error(errBody.error || `Request failed with status ${response.status}`);
         }
 
-        // Add placeholder message
-        setMessages([{ role: 'ai', text: '' }]);
-        setShowCustomInput(false);
-
         let fullText = "";
         await readSseStream(response, {
             onSession: (sessionId) => {
-                setActiveSession({ sessionId, title: categoryName });
+                setActiveSession({ sessionId, title: categoryName, context: contextPayload });
             },
             onDelta: (text) => {
                 fullText += text;
                 setMessages([{ role: 'ai', text: fullText }]);
             },
         });
+
+        if (!fullText.trim()) {
+            throw new Error('Empty response from Amigo.');
+        }
     } catch (e) { 
         console.error(e);
         const errorMsg = language === 'mk' 
@@ -115,6 +153,7 @@ const PracticeRoomScreen: React.FC = () => {
     if (!userInput.trim() || !activeSession || isLoading) return;
     
     const textToSend = userInput.trim();
+    const priorHistory = messages.filter(m => m.text.trim().length > 0);
     setUserInput('');
     setMessages(prev => [...prev, { role: 'user', text: textToSend }]);
     setIsLoading(true);
@@ -129,6 +168,8 @@ const PracticeRoomScreen: React.FC = () => {
         body: JSON.stringify({
           sessionId: activeSession.sessionId,
           message: textToSend,
+          history: priorHistory,
+          context: activeSession.context,
         }),
       });
 
@@ -148,6 +189,10 @@ const PracticeRoomScreen: React.FC = () => {
           });
         },
       });
+
+      if (!fullText.trim()) {
+        throw new Error('Empty reply from Amigo.');
+      }
     } catch (e) { 
       console.error(e);
       setMessages(prev => {
@@ -278,7 +323,7 @@ const PracticeRoomScreen: React.FC = () => {
                 placeholder={t('practice.say_something')} 
                 value={userInput} 
                 onChange={e => setUserInput(e.target.value)}
-                onKeyPress={e => e.key === 'Enter' && handleSendMessage()}
+                onKeyDown={e => e.key === 'Enter' && handleSendMessage()}
               />
               <button 
                 onClick={handleSendMessage}

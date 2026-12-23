@@ -303,20 +303,76 @@ app.post('/api/gemini/mission', async (req: Request, res: Response) => {
   }
 });
 
+interface PracticeContextInput {
+  category: string;
+  categoryName: string;
+  userDescription: string;
+  userName: string;
+  age: number;
+  isPro: boolean;
+  language: 'en' | 'mk';
+}
+
+const parsePracticeContext = (body: Record<string, unknown> | undefined): PracticeContextInput | null => {
+  const category = sanitizeString(body?.category, 32);
+  if (!ALLOWED_CATEGORIES.has(category)) {
+    return null;
+  }
+  return {
+    category,
+    categoryName: sanitizeString(body?.categoryName, 80) || category,
+    userDescription: sanitizeString(body?.userDescription, MAX_TEXT_LENGTH),
+    userName: sanitizeString(body?.userName, 80) || 'friend',
+    age: sanitizeAge(body?.age) ?? 12,
+    isPro: Boolean(body?.isPro),
+    language: sanitizeLanguage(body?.language),
+  };
+};
+
+const buildPracticeSystemInstruction = (ctx: PracticeContextInput): string => {
+  const personaDescription = ctx.isPro
+    ? `You are Amigo, a cool and relatable peer mentor for ${ctx.userName}. Speak like a 16-year-old friend - empathetic, slightly informal but mature.`
+    : `You are Amigo, a friendly and warm older sibling figure for ${ctx.userName}. Use simple, clear, and very encouraging language.`;
+
+  const scenarioInstruction = ctx.userDescription
+    ? `The user wants to practice: "${ctx.userDescription}".`
+    : `Generate a random, realistic social scenario for a ${ctx.age}yo in the context of "${ctx.categoryName}".`;
+
+  const langInstruction = ctx.language === 'mk' ? 'Macedonian (Cyrillic script)' : 'English';
+
+  return `${personaDescription}
+Current context: ${ctx.categoryName}.
+${scenarioInstruction}
+YOUR MISSION: Roleplay as the other person in the situation.
+START BY: Setting the scene in 1 sentence and then saying the first thing to ${ctx.userName}.
+Keep responses to 1-2 short sentences. Use emojis naturally.
+Language: ${langInstruction}.`;
+};
+
+const buildTranscriptFromHistory = (history: unknown): Array<Record<string, unknown>> => {
+  if (!Array.isArray(history)) return [];
+  const turns: Array<Record<string, unknown>> = [];
+  for (const item of history.slice(-MAX_TRANSCRIPT_ITEMS)) {
+    if (!item || typeof item !== 'object') continue;
+    const role = (item as { role?: unknown }).role;
+    const text = sanitizeString((item as { text?: unknown }).text, MAX_TEXT_LENGTH);
+    if (!text) continue;
+    if (role === 'user') {
+      turns.push({ type: 'user_input', content: [{ type: 'text', text }] });
+    } else if (role === 'ai') {
+      turns.push({ type: 'model_output', content: [{ type: 'text', text }] });
+    }
+  }
+  return turns;
+};
+
 // 6. Practice Room - start streaming roleplay session
 app.post('/api/gemini/practice/start', async (req: Request, res: Response) => {
-  const category = sanitizeString(req.body?.category, 32);
-  if (!ALLOWED_CATEGORIES.has(category)) {
+  const ctx = parsePracticeContext(req.body);
+  if (!ctx) {
     res.status(400).json({ error: 'Invalid practice category.' });
     return;
   }
-
-  const userDescription = sanitizeString(req.body?.userDescription, MAX_TEXT_LENGTH);
-  const userName = sanitizeString(req.body?.userName, 80) || 'friend';
-  const age = sanitizeAge(req.body?.age) ?? 12;
-  const isPro = Boolean(req.body?.isPro);
-  const language = sanitizeLanguage(req.body?.language);
-  const categoryName = sanitizeString(req.body?.categoryName, 80) || category;
 
   let ai: GoogleGenAI;
   try {
@@ -326,23 +382,8 @@ app.post('/api/gemini/practice/start', async (req: Request, res: Response) => {
     return;
   }
 
-  const personaDescription = isPro
-    ? `You are Amigo, a cool and relatable peer mentor for ${userName}. Speak like a 16-year-old friend - empathetic, slightly informal but mature.`
-    : `You are Amigo, a friendly and warm older sibling figure for ${userName}. Use simple, clear, and very encouraging language.`;
-
-  const scenarioInstruction = userDescription
-    ? `The user wants to practice: "${userDescription}".`
-    : `Generate a random, realistic social scenario for a ${age}yo in the context of "${categoryName}".`;
-
-  const systemInstruction = `${personaDescription}
-Current context: ${categoryName}.
-${scenarioInstruction}
-YOUR MISSION: Roleplay as the other person in the situation.
-START BY: Setting the scene in 1 sentence and then saying the first thing to ${userName}.
-Keep responses to 1-2 short sentences. Use emojis naturally.
-Language: ${language === 'mk' ? 'Macedonian' : 'English'}.`;
-
-  const initialPrompt = `Hi Amigo, I'm ready to practice ${categoryName}.`;
+  const systemInstruction = buildPracticeSystemInstruction(ctx);
+  const initialPrompt = `Hi Amigo, I'm ready to practice ${ctx.categoryName}.`;
 
   cleanupSessions();
   const sessionId = crypto.randomUUID();
@@ -359,8 +400,10 @@ Language: ${language === 'mk' ? 'Macedonian' : 'English'}.`;
   res.flushHeaders?.();
 
   let clientClosed = false;
-  req.on('close', () => {
-    clientClosed = true;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+    }
   });
 
   sendSse(res, { type: 'session', sessionId });
@@ -370,6 +413,7 @@ Language: ${language === 'mk' ? 'Macedonian' : 'English'}.`;
       model: MODEL_NAME,
       input: initialPrompt,
       system_instruction: systemInstruction,
+      generation_config: { thinking_level: 'minimal' },
       stream: true,
       store: false,
     });
@@ -408,6 +452,7 @@ Language: ${language === 'mk' ? 'Macedonian' : 'English'}.`;
   } catch (err) {
     practiceSessions.delete(sessionId);
     const { message } = getErrorMessage(err);
+    console.error('[Practice Start Error]:', message);
     sendSse(res, { type: 'error', message });
   } finally {
     res.end();
@@ -419,15 +464,32 @@ app.post('/api/gemini/practice/message', async (req: Request, res: Response) => 
   const sessionId = sanitizeString(req.body?.sessionId, 128);
   const message = sanitizeString(req.body?.message, MAX_TEXT_LENGTH);
 
-  if (!sessionId || !message) {
-    res.status(400).json({ error: 'sessionId and message are required.' });
+  if (!message) {
+    res.status(400).json({ error: 'message is required.' });
     return;
   }
 
-  const session = practiceSessions.get(sessionId);
+  let session = sessionId ? practiceSessions.get(sessionId) : undefined;
   if (!session) {
-    res.status(404).json({ error: 'Practice session expired or not found.' });
-    return;
+    // Reconstruct stateless session (important for serverless cold starts / multi-instance deployments)
+    const ctx = parsePracticeContext(req.body?.context);
+    if (!ctx) {
+      res.status(404).json({ error: 'Practice session expired or not found.' });
+      return;
+    }
+    cleanupSessions();
+    const initialPrompt = `Hi Amigo, I'm ready to practice ${ctx.categoryName}.`;
+    session = {
+      systemInstruction: buildPracticeSystemInstruction(ctx),
+      transcript: [
+        { type: 'user_input', content: [{ type: 'text', text: initialPrompt }] },
+        ...buildTranscriptFromHistory(req.body?.history),
+      ],
+      updatedAt: Date.now(),
+    };
+    if (sessionId) {
+      practiceSessions.set(sessionId, session);
+    }
   }
 
   let ai: GoogleGenAI;
@@ -444,8 +506,10 @@ app.post('/api/gemini/practice/message', async (req: Request, res: Response) => 
   res.flushHeaders?.();
 
   let clientClosed = false;
-  req.on('close', () => {
-    clientClosed = true;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+    }
   });
 
   const userTurn: Record<string, unknown> = {
@@ -458,6 +522,7 @@ app.post('/api/gemini/practice/message', async (req: Request, res: Response) => 
       model: MODEL_NAME,
       input: [...session.transcript, userTurn] as never,
       system_instruction: session.systemInstruction,
+      generation_config: { thinking_level: 'minimal' },
       stream: true,
       store: false,
     });
@@ -497,6 +562,7 @@ app.post('/api/gemini/practice/message', async (req: Request, res: Response) => 
     sendSse(res, { type: 'done' });
   } catch (err) {
     const { message: errMessage } = getErrorMessage(err);
+    console.error('[Practice Message Error]:', errMessage);
     sendSse(res, { type: 'error', message: errMessage });
   } finally {
     res.end();
