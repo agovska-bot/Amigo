@@ -70,7 +70,7 @@ const HomeScreen: React.FC = () => {
                     rounded="rounded-full"
                     onClick={() => setCurrentScreen(Screen.SocialDecoder)}
                     className="w-28 h-28 sm:w-32 sm:h-32"
-                    labelClassName="text-[19px]"
+                    labelClassName="text-[18px]"
                 />
                 <MenuButton 
                     title={t('home.practice')}
@@ -78,7 +78,7 @@ const HomeScreen: React.FC = () => {
                     rounded="rounded-full"
                     onClick={() => setCurrentScreen(Screen.PracticeRoom)}
                     className="w-28 h-28 sm:w-32 sm:h-32"
-                    labelClassName="text-[19px]"
+                    labelClassName="text-[18px]"
                 />
             </div>
 
@@ -89,6 +89,7 @@ const HomeScreen: React.FC = () => {
                 rounded="rounded-t-[2rem] rounded-b-[5rem]"
                 onClick={() => setCurrentScreen(Screen.CalmZone)}
                 className="w-full py-8 sm:py-10 shadow-yellow-200/20"
+                labelClassName="text-[22px]"
             />
         </div>
 

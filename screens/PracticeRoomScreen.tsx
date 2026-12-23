@@ -301,7 +301,7 @@ const PracticeRoomScreen: React.FC = () => {
             <div ref={scrollRef} className="flex-grow overflow-y-auto space-y-4 pb-6 px-1 no-scrollbar">
                 {messages.map((m, i) => (
                     <div key={i} className={`flex ${m.role === 'ai' ? 'justify-start' : 'justify-end'} animate-slideUp`}>
-                        <div className={`max-w-[85%] p-5 rounded-[2rem] font-bold text-[16px] leading-snug shadow-sm ${m.role === 'ai' ? 'bg-white text-slate-800 border-2 border-slate-50 rounded-bl-none' : 'bg-slate-900 text-white rounded-br-none'}`}>
+                        <div className={`max-w-[88%] p-5 rounded-[2rem] font-bold text-[15px] leading-relaxed whitespace-pre-wrap shadow-sm ${m.role === 'ai' ? 'bg-white text-slate-800 border-2 border-slate-50 rounded-bl-none' : 'bg-slate-900 text-white rounded-br-none'}`}>
                             {m.text || "..."}
                         </div>
                     </div>

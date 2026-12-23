@@ -83,7 +83,7 @@ const SocialDecoderScreen: React.FC = () => {
                         <span>{item.icon}</span>
                         <h4 className="font-black text-[10px] uppercase text-slate-400">{item.label}</h4>
                     </div>
-                    <p className="font-bold text-slate-800">{item.text}</p>
+                    <p className="font-bold text-slate-800 leading-relaxed whitespace-pre-wrap">{item.text}</p>
                 </div>
             ))}
             <div className="p-6 bg-teal-500 text-white rounded-3xl font-black italic">

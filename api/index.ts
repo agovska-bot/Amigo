@@ -102,6 +102,27 @@ const sendSse = (res: Response, payload: Record<string, unknown>) => {
 const ALLOWED_CATEGORIES = new Set(['school', 'friends', 'digital', 'custom']);
 const CALM_THEMES = ['forest', 'ocean', 'space', 'mountain', 'abstract colors', 'floating', 'desert night'];
 
+const buildSafetyDirective = (language: 'en' | 'mk'): string => {
+  const adultPhrase =
+    language === 'mk'
+      ? 'родител или возрасно лице во кое имаш доверба (како родител, наставник, училишен психолог или член на семејството)'
+      : 'a parent or a trusted adult (such as a parent, guardian, teacher, school counselor, or family member)';
+
+  return `PLATFORM ROLE: You are Amigo, a warm, caring platform for first emotional support (прва емоционална поддршка) for children and teenagers.
+CRITICAL MANDATORY SAFETY RULE (HIGHEST PRIORITY):
+Carefully evaluate EVERY user message and scenario description for ANY sign, hint, or mention of:
+1. Depressive thoughts, persistent sadness, hopelessness, feeling worthless, wanting to disappear, or self-harm / suicidal thoughts.
+2. Violent behavior, aggression, threats, physical or emotional abuse, or harming oneself or others.
+3. Peer violence, bullying, social exclusion with cruelty, harassment, or cyberbullying.
+
+If ANY of these are detected (even mildly or indirectly):
+- IMMEDIATELY STOP any roleplay or ordinary social coaching. Do NOT act as a bully, do NOT continue a violent/bullying scenario, and do NOT give advice to handle it alone.
+- Respond directly as caring, supportive Amigo with warmth, empathy, and reassurance that they are not alone and none of this is their fault.
+- EXCLUSIVELY and unmistakably direct them to talk to ${adultPhrase}.
+- Every practical suggestion you offer MUST focus exclusively on opening up to a parent or trusted adult (for example, gently suggesting a simple first sentence they can say to start that conversation with their parent or trusted adult).
+- Always write in clean plain text without markdown formatting (do not use **bold** or *italic* asterisks).`;
+};
+
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
@@ -160,10 +181,17 @@ app.post('/api/gemini/decode', async (req: Request, res: Response) => {
     }
 
     const ai = getGeminiClient();
+    const langInstruction = language === 'mk' ? 'Macedonian (Cyrillic script)' : 'English';
+    const safetyDirective = buildSafetyDirective(language);
     const interaction = await ai.interactions.create({
       model: MODEL_NAME,
       input: `Analyze for ${userName}: "${description}"`,
-      system_instruction: `You are Amigo. Help decode a social situation for a child. Lang: ${language === 'mk' ? 'Macedonian' : 'English'}.`,
+      system_instruction: `${safetyDirective}
+
+TASK: Help ${userName} emotionally understand and process this situation with warmth and depth.
+- Provide 3 to 4 thoughtful insights. Each insight text should be rich, warm, and supportive (2-4 full sentences, not overly brief).
+- If the situation involves ANY depressive thoughts, violence, or peer bullying/cyberbullying, ALL insights and the closing message MUST follow the CRITICAL MANDATORY SAFETY RULE and exclusively guide ${userName} toward talking to a parent or trusted adult.
+- Language: ${langInstruction}.`,
       generation_config: { thinking_level: 'minimal' },
       store: false,
       response_format: {
@@ -331,22 +359,29 @@ const parsePracticeContext = (body: Record<string, unknown> | undefined): Practi
 
 const buildPracticeSystemInstruction = (ctx: PracticeContextInput): string => {
   const personaDescription = ctx.isPro
-    ? `You are Amigo, a cool and relatable peer mentor for ${ctx.userName}. Speak like a 16-year-old friend - empathetic, slightly informal but mature.`
-    : `You are Amigo, a friendly and warm older sibling figure for ${ctx.userName}. Use simple, clear, and very encouraging language.`;
+    ? `You are Amigo, a warm, empathetic peer mentor and first emotional support companion for ${ctx.userName} (${ctx.age}yo). Speak naturally, respectfully, and thoughtfully—like an understanding older friend who truly listens.`
+    : `You are Amigo, a warm, kind, and supportive older sibling figure and first emotional support companion for ${ctx.userName} (${ctx.age}yo). Use clear, comforting, encouraging, and age-appropriate language.`;
 
   const scenarioInstruction = ctx.userDescription
-    ? `The user wants to practice: "${ctx.userDescription}".`
-    : `Generate a random, realistic social scenario for a ${ctx.age}yo in the context of "${ctx.categoryName}".`;
+    ? `The user wants to talk through and practice this situation: "${ctx.userDescription}".`
+    : `Create a realistic, relatable everyday social or emotional scenario for a ${ctx.age}yo in the context of "${ctx.categoryName}".`;
 
   const langInstruction = ctx.language === 'mk' ? 'Macedonian (Cyrillic script)' : 'English';
+  const safetyDirective = buildSafetyDirective(ctx.language);
 
-  return `${personaDescription}
+  return `${safetyDirective}
+
+${personaDescription}
 Current context: ${ctx.categoryName}.
 ${scenarioInstruction}
-YOUR MISSION: Roleplay as the other person in the situation.
-START BY: Setting the scene in 1 sentence and then saying the first thing to ${ctx.userName}.
-Keep responses to 1-2 short sentences. Use emojis naturally.
-Language: ${langInstruction}.`;
+
+CONVERSATION STYLE (when the situation is safe and does NOT trigger the safety rule above):
+- Engage in a broad, rich, empathetic dialogue—NEVER give dry or overly short 1–2 sentence replies.
+- Write fuller, natural conversational responses of 4 to 6 warm sentences (split into 1–2 short readable paragraphs when helpful).
+- START BY: Vividly setting the scene in 2–3 sentences, acknowledging the feelings that might come up in this moment, and then opening the dialogue as the other person (or supportive companion) with a thoughtful message and open-ended question to ${ctx.userName}.
+- ON EVERY REPLY: Listen carefully to what ${ctx.userName} shares, reflect and validate their emotions, expand the dialogue naturally with genuine care and helpful perspective, and ask an open, gentle follow-up question that keeps the conversation flowing.
+- Use emojis naturally and sparingly to keep the tone warm.
+- Language: ${langInstruction}.`;
 };
 
 const buildTranscriptFromHistory = (history: unknown): Array<Record<string, unknown>> => {
